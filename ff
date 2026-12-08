@@ -5711,6 +5711,26 @@ local function vIsWeaponObject(obj)
 	return false
 end
 
+local function vIsHeldByAnyone(obj)
+	if not obj or not obj.Parent then return true end
+	if not obj:IsDescendantOf(workspace) then return true end
+	if lp.Character and (obj == lp.Character or obj:IsDescendantOf(lp.Character)) then return true end
+	local cam = workspace.CurrentCamera
+	if cam and (obj == cam or obj:IsDescendantOf(cam)) then return true end
+	local pf = workspace:FindFirstChild("Players")
+	if pf and obj:IsDescendantOf(pf) then return true end
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		if ch and (obj == ch or obj:IsDescendantOf(ch)) then return true end
+	end
+	local ancMdl = obj:FindFirstAncestorOfClass("Model")
+	if ancMdl and ancMdl:FindFirstChildOfClass("Humanoid") then
+		local hum = ancMdl:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 then return true end
+	end
+	return false
+end
+
 local function addVadiItemTag(part, text, kind, adorneeModel)
 	if not part or not part:IsA("BasePart") then return end
 	local ie = VadiCfg.ItemESP
@@ -5742,7 +5762,7 @@ local function addVadiItemTag(part, text, kind, adorneeModel)
 		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		hl.Parent = vadiItemFolder
 	end
-	table.insert(vadiItemEntries, { bb = bb, lbl = l, hl = hl, kind = kind, part = part })
+	table.insert(vadiItemEntries, { bb = bb, lbl = l, hl = hl, kind = kind, part = part, obj = adorneeModel or part })
 end
 
 local function anyItemESPOn()
@@ -5756,16 +5776,14 @@ local function refreshVadiItemESP()
 	if not anyItemESPOn() then return end
 	local ie = VadiCfg.ItemESP
 	local seen = {}
-	local playersFolder = workspace:FindFirstChild("Players")
 	local function considerDrop(obj)
 		if not obj or seen[obj] then return end
-		if playersFolder and obj:IsDescendantOf(playersFolder) then return end
-		if Players:GetPlayerFromCharacter(obj) then return end
+		if vIsHeldByAnyone(obj) then return end
 		local isWep = vIsWeaponObject(obj)
 		if isWep and not ie.Weapons then return end
 		if (not isWep) and not ie.Items then return end
 		local p = obj:FindFirstChild("Handle") or vGetPartOf(obj)
-		if p and p:IsA("BasePart") then
+		if p and p:IsA("BasePart") and not vIsHeldByAnyone(p) then
 			seen[obj] = true
 			local prefix = isWep and "[WEAPON] " or "[ITEM] "
 			addVadiItemTag(p, prefix .. obj.Name, isWep and "weapon" or "item", obj)
@@ -7039,18 +7057,25 @@ vConnect(RunService.RenderStepped, function(dt)
 		if fv then pcall(function() fv.Value = VadiCfg.Visual.FOVValue end) end
 	end
 
-	-- Item ESP canli renk / rainbow guncellemesi (0 lag: sadece mevcut etiketler)
+	-- Item ESP canli renk / rainbow + biri aldiginda veya silindiginde aninda temizlik (0 lag)
 	if anyItemESPOn() and #vadiItemEntries > 0 then
 		local ie = VadiCfg.ItemESP
 		local rb = Color3.fromHSV((os.clock() * 0.28) % 1, 0.9, 1)
 		local wCol = ie.Rainbow and rb or ie.WeaponColor
 		local iCol = ie.Rainbow and rb or ie.ItemColor
-		for _, e in ipairs(vadiItemEntries) do
-			local c = (e.kind == "weapon") and wCol or iCol
-			if e.lbl and e.lbl.Parent and e.lbl.TextColor3 ~= c then e.lbl.TextColor3 = c end
-			if e.hl and e.hl.Parent and e.hl.FillColor ~= c then
-				e.hl.FillColor = c
-				e.hl.OutlineColor = c
+		for idx = #vadiItemEntries, 1, -1 do
+			local e = vadiItemEntries[idx]
+			if not e.obj or not e.part or not e.part.Parent or vIsHeldByAnyone(e.obj) then
+				if e.bb and e.bb.Parent then e.bb:Destroy() end
+				if e.hl and e.hl.Parent then e.hl:Destroy() end
+				table.remove(vadiItemEntries, idx)
+			else
+				local c = (e.kind == "weapon") and wCol or iCol
+				if e.lbl and e.lbl.Parent and e.lbl.TextColor3 ~= c then e.lbl.TextColor3 = c end
+				if e.hl and e.hl.Parent and e.hl.FillColor ~= c then
+					e.hl.FillColor = c
+					e.hl.OutlineColor = c
+				end
 			end
 		end
 	end
