@@ -3899,7 +3899,6 @@ local VadiCfg = {
 		InstantDoorMinigame = false,
 		AutoFrisk = false,
 		AutoTrash = false,
-		BTools = false,
 	},
 }
 -- Eski (legacy) AimbotUI_Step bu tablodan Silent/Trigger/Rage acikken
@@ -4817,7 +4816,7 @@ end
 
 	local function vSilentShouldRedirect()
 		if not vMetaAlive then return false end
-		if Aurora.VadiArrestTarget or Aurora.VadiHitboxTarget then return true end
+		if Aurora.VadiArrestTarget then return true end
 		if not vCurrentMuzzleTarget then return false end
 		return VadiCfg.Rage.Enabled or VadiCfg.Silent.Enabled
 	end
@@ -5206,11 +5205,6 @@ end
 				or (not rageOn and not trigOn) then
 				vStopFire()
 			end
-		end
-
-		local hbTgt = Aurora.VadiHitboxTarget
-		if not muzzleTargetPos and hbTgt and hbTgt.pos then
-			muzzleTargetPos = hbTgt.pos
 		end
 
 		vCurrentMuzzleTarget = muzzleTargetPos
@@ -5682,6 +5676,10 @@ function refreshVadiWorldESP()
 	end
 end
 
+local vKnownPrompts = {}
+local vPromptScanned = false
+local vEnsurePromptScan
+
 local vadiItemFolder = Instance.new("Folder")
 vadiItemFolder.Name = "AuroraVadiItemESP"
 vadiItemFolder.Parent = host
@@ -5788,12 +5786,42 @@ local function refreshVadiItemESP()
 		end
 	end
 
-	-- 2) Yaygin dusen esya klasorleri ve yerdeki materyaller
-	for _, fname in ipairs({ "DroppedItems", "Drops", "DroppedWeapons", "Items", "Tools", "unorganized material spawns", "unorganized_material_spawns" }) do
+	-- 2) Yaygin dusen esya klasorleri, Effects ve yerdeki materyaller
+	for _, fname in ipairs({ "Effects", "DroppedItems", "Drops", "DroppedWeapons", "Items", "Tools", "unorganized material spawns", "unorganized_material_spawns" }) do
 		local f = workspace:FindFirstChild(fname)
 		if f then
 			for _, ch in ipairs(f:GetChildren()) do
-				considerDrop(ch)
+				if fname == "Effects" then
+					if ch:IsA("Tool") or (ch:IsA("Model") and (vIsWeaponObject(ch) or ch:FindFirstChild("Handle") or ch:FindFirstChildWhichIsA("ProximityPrompt", true))) then
+						considerDrop(ch)
+					end
+				else
+					considerDrop(ch)
+				end
+			end
+		end
+	end
+
+	-- 3) vKnownPrompts uzerinden yerden alinabilir tum ProximityPrompt esyalarini yakala (0 lag)
+	if not vPromptScanned then vEnsurePromptScan(false) end
+	for pr in pairs(vKnownPrompts) do
+		if pr and pr.Parent and pr.Enabled then
+			local act = string.lower((pr.ActionText or "") .. " " .. (pr.ObjectText or ""))
+			if string.find(act, "pick", 1, true)
+				or string.find(act, "take", 1, true)
+				or string.find(act, "grab", 1, true)
+				or string.find(act, "steal", 1, true)
+				or string.find(act, "collect", 1, true)
+				or string.find(act, " al", 1, true)
+				or act == "al"
+			then
+				local targetObj = pr:FindFirstAncestorOfClass("Tool") or pr:FindFirstAncestorOfClass("Model") or pr.Parent
+				if targetObj and targetObj ~= workspace then
+					local full = string.lower(targetObj:GetFullName())
+					if not (string.find(full, "map_bins", 1, true) or string.find(full, "map bins", 1, true) or string.find(full, "doors", 1, true) or string.find(full, "cells", 1, true) or string.find(full, "vent", 1, true) or string.find(full, "armory", 1, true) or string.find(full, "spawncameras", 1, true)) then
+						considerDrop(targetObj)
+					end
+				end
 			end
 		end
 	end
@@ -6150,115 +6178,8 @@ local function vApplyDoorBypass()
 end
 
 VadiHandlers.ApplyDoorBypass = vApplyDoorBypass
-
--- BTools: BTools Delete (tiklanan harita parcasini yerel olarak siler) + BTools Undo (son silineni geri getirir)
-local vBToolsHistory = {}
-local vBToolsHoverBox = nil
-
-local function vRemoveBTools()
-	pcall(function()
-		if vBToolsHoverBox then vBToolsHoverBox:Destroy() vBToolsHoverBox = nil end
-		for _, box in ipairs({ lp.Character, lp:FindFirstChild("Backpack") }) do
-			if box then
-				for _, nm in ipairs({ "BTools Delete", "BTools Undo" }) do
-					local t = box:FindFirstChild(nm)
-					if t then t:Destroy() end
-				end
-			end
-		end
-	end)
-end
-
-local function vGiveBTools()
-	if not (VadiCfg.Defense and VadiCfg.Defense.BTools) then return end
-	vRemoveBTools()
-	local bp = lp:FindFirstChild("Backpack")
-	if not bp then return end
-
-	local delTool = Instance.new("Tool")
-	delTool.Name = "BTools Delete"
-	delTool.RequiresHandle = false
-	delTool.CanBeDropped = false
-	delTool.ToolTip = "Tap/Click a part to delete it locally"
-
-	local delHoverConn = nil
-	delTool.Equipped:Connect(function()
-		if not AIM_MOBILE then
-			pcall(function()
-				if vBToolsHoverBox then vBToolsHoverBox:Destroy() end
-				vBToolsHoverBox = Instance.new("SelectionBox")
-				vBToolsHoverBox.Color3 = Color3.fromRGB(255, 75, 95)
-				vBToolsHoverBox.LineThickness = 0.04
-				vBToolsHoverBox.Parent = host
-				delHoverConn = RunService.RenderStepped:Connect(function()
-					local cam = workspace.CurrentCamera
-					if not cam or not vBToolsHoverBox then return end
-					local cPos = getCursor(cam)
-					local ray = cam:ViewportPointToRay(cPos.X, cPos.Y)
-					local rp = RaycastParams.new()
-					rp.FilterType = Enum.RaycastFilterType.Exclude
-					rp.FilterDescendantsInstances = lp.Character and { lp.Character } or {}
-					local res = workspace:Raycast(ray.Origin, ray.Direction * 500, rp)
-					local hit = res and res.Instance
-					if hit and hit:IsA("BasePart") and not hit:IsA("Terrain") and not Players:GetPlayerFromCharacter(hit:FindFirstAncestorOfClass("Model")) then
-						vBToolsHoverBox.Adornee = hit
-					else
-						vBToolsHoverBox.Adornee = nil
-					end
-				end)
-			end)
-		end
-	end)
-	delTool.Unequipped:Connect(function()
-		if delHoverConn then pcall(function() delHoverConn:Disconnect() end) delHoverConn = nil end
-		if vBToolsHoverBox then pcall(function() vBToolsHoverBox:Destroy() end) vBToolsHoverBox = nil end
-	end)
-	delTool.Activated:Connect(function()
-		local cam = workspace.CurrentCamera
-		if not cam then return end
-		local cPos = getCursor(cam)
-		local ray = cam:ViewportPointToRay(cPos.X, cPos.Y)
-		local rp = RaycastParams.new()
-		rp.FilterType = Enum.RaycastFilterType.Exclude
-		rp.FilterDescendantsInstances = lp.Character and { lp.Character } or {}
-		local res = workspace:Raycast(ray.Origin, ray.Direction * 500, rp)
-		local hit = res and res.Instance
-		if hit and hit:IsA("BasePart") and not hit:IsA("Terrain") then
-			local mdl = hit:FindFirstAncestorOfClass("Model")
-			if mdl and Players:GetPlayerFromCharacter(mdl) then return end
-			table.insert(vBToolsHistory, { part = hit, parent = hit.Parent })
-			pcall(function() hit.Parent = nil end)
-		end
-	end)
-	delTool.Parent = bp
-
-	local undoTool = Instance.new("Tool")
-	undoTool.Name = "BTools Undo"
-	undoTool.RequiresHandle = false
-	undoTool.CanBeDropped = false
-	undoTool.ToolTip = "Tap/Click to restore last deleted part"
-	undoTool.Activated:Connect(function()
-		while #vBToolsHistory > 0 do
-			local entry = table.remove(vBToolsHistory)
-			if entry and entry.part and entry.parent and entry.parent.Parent then
-				pcall(function() entry.part.Parent = entry.parent end)
-				return
-			end
-		end
-		Aurora:Notify("BTools", "Geri alinacak parca yok.", 2, "info")
-	end)
-	undoTool.Parent = bp
-end
-
-VadiHandlers.ApplyBTools = function(on)
-	if on then vGiveBTools() else vRemoveBTools() end
-end
-
 vConnect(lp.CharacterAdded, function()
 	task.delay(0.6, vApplyDoorBypass)
-	task.delay(0.8, function()
-		if VadiCfg.Defense and VadiCfg.Defense.BTools then vGiveBTools() end
-	end)
 end)
 
 -- Anti Guard Barriers kapatilinca 0ms gecikmeyle ve eksiksiz eski haline dondur
@@ -6323,9 +6244,6 @@ end
 VadiHandlers.ApplyGuardBarrier = vSyncGuardBarrier
 
 -- Prompt onbellegi (workspace:GetDescendants() dongusunu tamamen kaldirir, mobilde 0 kasma)
-local vKnownPrompts = {}
-local vPromptScanned = false
-
 local function vTrackPrompt(d)
 	if d and d:IsA("ProximityPrompt") then
 		vKnownPrompts[d] = true
@@ -6359,7 +6277,7 @@ local function vZeroPrompt(pr)
 	end
 end
 
-local function vEnsurePromptScan(applyNow)
+vEnsurePromptScan = function(applyNow)
 	if vPromptScanned then return end
 	vPromptScanned = true
 	task.spawn(function()
@@ -6877,10 +6795,46 @@ vConnect(RunService.RenderStepped, function(dt)
 			if fac then
 				for _, f in ipairs(fac:GetChildren()) do pcall(function() f:Destroy() end) end
 			end
-			-- Eldeki silahin Configuration (+ bullet / model) ozniteliklerindeki inaccuracy / added_inaccuracy / recoil degerlerini her karede sifirla
-			-- (gununi.lua: her atista sunucu added_inaccuracy += 0.15 ekledigi icin surekli sifirlanmali)
+			-- Mobilde oyunun kendi Mobile Recoil ayarini kapat (GSI-modulescript-.lua:297)
+			if AIM_MOBILE and not VadiState.mobileRecoilOff then
+				VadiState.mobileRecoilOff = true
+				pcall(function()
+					if type(_G) == "table" and type(_G.UCS) == "table" and _G.UCS.Categories and _G.UCS.Categories.Weapon then
+						local mr = _G.UCS.Categories.Weapon["Mobile Recoil"]
+						if mr and mr.Enabled then mr.Enabled.Value = false end
+					end
+					local rem = vRepStorage:FindFirstChild("Remotes")
+					local mh = rem and rem:FindFirstChild("MenuHelper")
+					local ss = mh and mh:FindFirstChild("SetSetting")
+					if ss and ss:IsA("BindableEvent") then
+						ss:Fire("Categories/Weapon/Mobile Recoil", false)
+					end
+				end)
+			end
+			-- Eldeki silahin Recoil klasoru (FireFX-localscript-.lua -> tool.Recoil) + Configuration (+ bullet / model) sifirlama
 			local tool = myChar and myChar:FindFirstChildOfClass("Tool")
 			if tool then
+				local recFolder = tool:FindFirstChild("Recoil")
+				if recFolder then
+					for _, d in ipairs(recFolder:GetDescendants()) do
+						if d.Name ~= "LockOnEmpty" then
+							if (d:IsA("NumberValue") or d:IsA("IntValue")) and d.Value ~= 0 then
+								pcall(function() d.Value = 0 end)
+							elseif d:IsA("Vector3Value") and d.Value ~= Vector3.zero then
+								pcall(function() d.Value = Vector3.zero end)
+							elseif d:IsA("CFrameValue") and d.Value ~= CFrame.new() then
+								pcall(function() d.Value = CFrame.new() end)
+							end
+						end
+					end
+					for attr, val in pairs(recFolder:GetAttributes()) do
+						if type(val) == "number" and val ~= 0 then
+							pcall(function() recFolder:SetAttribute(attr, 0) end)
+						elseif typeof(val) == "Vector3" and val ~= Vector3.zero then
+							pcall(function() recFolder:SetAttribute(attr, Vector3.zero) end)
+						end
+					end
+				end
 				local cfg = tool:FindFirstChild("Configuration")
 				if cfg then
 					local targets = { cfg, cfg:FindFirstChild("bullet"), cfg:FindFirstChild("model") }
@@ -6917,6 +6871,7 @@ vConnect(RunService.RenderStepped, function(dt)
 		end)
 	else
 		VadiState.lastRecoilTool = nil
+		VadiState.mobileRecoilOff = false
 	end
 	if VadiCfg.Visual.NoVignette then
 		local pg = lp:FindFirstChild("PlayerGui")
@@ -7518,29 +7473,9 @@ do
 		aRage:AddButton("Reset Rage Button", function() vadiCall("RageBtnReset") end)
 	end
 
-	local aFeed = AimTab:AddSection("Hit Feedback")
-	aFeed:AddToggle("Hitmarker", false, function(on) VadiCfg.Feedback.Hitmarker = on end)
-	aFeed:AddToggle("Hit Sound", false, function(on) VadiCfg.Feedback.HitSound = on end)
-	aFeed:AddToggle("Damage Popup", false, function(on) VadiCfg.Feedback.DamagePopup = on end)
-
 	local aWep = AimTab:AddSection("Weapon Mods")
 	aWep:AddToggle("No Recoil", false, function(on) VadiCfg.Visual.NoRecoil = on end)
 	aWep:AddToggle("No Camera Shake", false, function(on) VadiCfg.Visual.NoShake = on end)
-
-	local aHit = AimTab:AddSection("Hitbox", true)
-	aHit:AddToggle("Hitbox Enabled", false, function(on) Hit.Enabled = on end)
-	aHit:AddToggle("Head", false, function(on) Hit.Groups.Head = on end)
-	aHit:AddToggle("Torso", false, function(on) Hit.Groups.Torso = on end)
-	aHit:AddToggle("Hitbox Team Check", false, function(on) Hit.TeamCheck = on end)
-	aHit:AddToggle("Uniform Size", true, function(on) Hit.Uniform = on end)
-	aHit:AddSlider("Scale", 0.1, 15, 2, function(v) Hit.Scale = v end, 0.1)
-	aHit:AddSlider("Width X", 0.1, 15, 2, function(v) Hit.SX = v end, 0.1)
-	aHit:AddSlider("Height Y", 0.1, 15, 2, function(v) Hit.SY = v end, 0.1)
-	aHit:AddSlider("Depth Z", 0.1, 15, 2, function(v) Hit.SZ = v end, 0.1)
-	aHit:AddToggle("Show Box", false, function(on) Hit.ShowBox = on end)
-	aHit:AddSlider("Transparency", 0, 1, 0.5, function(v) Hit.Transparency = v end, 0.05)
-	aHit:AddColorPicker("Hitbox Color", Hit.Color, function(c) Hit.Color = c end)
-	aHit:AddToggle("No Collide", false, function(on) Hit.NoCollide = on end)
 end
 
 -- 6. PRISON SEKME
@@ -7562,7 +7497,6 @@ do
 	pUtil:AddToggle("Instant Vent Minigame", false, function(on) VadiCfg.Defense.InstantDoorMinigame = on if on then vadiCall("ApplyDoorBypass") end end)
 	pUtil:AddToggle("Auto Frisk", false, function(on) VadiCfg.Defense.AutoFrisk = on if on then vadiCall("SweepFriskUI") end end)
 	pUtil:AddToggle("Auto Trash Loot", false, function(on) VadiCfg.Defense.AutoTrash = on if on then vadiCall("SweepFriskUI") end end)
-	pUtil:AddToggle("BTools", false, function(on) VadiCfg.Defense.BTools = on vadiCall("ApplyBTools", on) end)
 	local pStaffLbl = nil
 	pUtil:AddToggle("Staff Nearby Alert", false, function(on)
 		VadiCfg.Feedback.StaffAlert = on
