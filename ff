@@ -7073,7 +7073,7 @@ e5:AddColorPicker("ESP Color", ESP.Color, function(c) ESP.Color = c end)
 e5:AddToggle("All Rainbow", false, function(on) ESP.Rainbow = on end)
 
 do
-	local eTeams = ESPTab:AddSection("Team Colors", true)
+	local eTeams = ESPTab:AddSection("Team Colors")
 	local vTeamOrder = {
 		"Department of Corrections",
 		"State Police",
@@ -7387,20 +7387,6 @@ if AIM_MOBILE then -- ekrandaki aim butonu ayarlari sadece telefonda gorunur
 	aBtn:AddButton("Reset Button Position", function() AimButton.Reset() end)
 end
 
-local a2 = AimTab:AddSection("Hitbox Integration")
-a2:AddToggle("Hitbox Enabled", false, function(on) Hit.Enabled = on end)
-a2:AddToggle("Head", false, function(on) Hit.Groups.Head = on end)
-a2:AddToggle("Torso", false, function(on) Hit.Groups.Torso = on end)
-a2:AddToggle("Uniform Size", true, function(on) Hit.Uniform = on end)
-a2:AddSlider("Scale", 0.1, 15, 2, function(v) Hit.Scale = v end, 0.1)
-a2:AddSlider("Width X", 0.1, 15, 2, function(v) Hit.SX = v end, 0.1)
-a2:AddSlider("Height Y", 0.1, 15, 2, function(v) Hit.SY = v end, 0.1)
-a2:AddSlider("Depth Z", 0.1, 15, 2, function(v) Hit.SZ = v end, 0.1)
-a2:AddToggle("Show Box", false, function(on) Hit.ShowBox = on end)
-a2:AddSlider("Transparency", 0, 1, 0.5, function(v) Hit.Transparency = v end, 0.05)
-a2:AddColorPicker("Hitbox Color", Hit.Color, function(c) Hit.Color = c end)
-a2:AddToggle("No Collide", false, function(on) Hit.NoCollide = on end)
-
 do
 	local aSilent = AimTab:AddSection("Silent Aim")
 	aSilent:AddToggle("Enable Silent Aim", false, function(on) VadiCfg.Silent.Enabled = on vadiCall("SilentToggle", on) end)
@@ -7679,7 +7665,7 @@ do
 	sPack:AddDropdown("Background Preset", BGORDER, "Sec", function(o) applyBG(o) end)
 end
 
-local sThemeBg = Settings:AddSection("Theme Backgrounds", true)
+local sThemeBg = Settings:AddSection("Theme Backgrounds")
 sThemeBg:AddColorPicker("Background 0 (Top)", T.bg0, function(c) Aurora:UpdateThemeColor("bg0", c) end)
 sThemeBg:AddColorPicker("Background 1 (Bottom)", T.bg1, function(c) Aurora:UpdateThemeColor("bg1", c) end)
 sThemeBg:AddColorPicker("Sidebar Color", T.side, function(c) Aurora:UpdateThemeColor("side", c) end)
