@@ -5677,8 +5677,10 @@ function refreshVadiWorldESP()
 end
 
 local vKnownPrompts = {}
+local vWorldTools = {}
 local vPromptScanned = false
 local vEnsurePromptScan
+local vItemRefreshQueued = false
 
 local vadiItemFolder = Instance.new("Folder")
 vadiItemFolder.Name = "AuroraVadiItemESP"
@@ -5770,7 +5772,17 @@ local function refreshVadiItemESP()
 		end
 	end
 
-	-- 1) Workspace ust duzeyine dusen Tool'lar ve dropped item modelleri
+	-- 1) Workspace icinde herhangi bir klasore dusmus tum Tool'lar (vWorldTools onbellegi - 0 lag)
+	if not vPromptScanned then vEnsurePromptScan(false) end
+	for t in pairs(vWorldTools) do
+		if t and t.Parent then
+			considerDrop(t)
+		else
+			vWorldTools[t] = nil
+		end
+	end
+
+	-- 2) Workspace ust duzeyi, Effects ve yaygin dusen esya / materyal klasorleri
 	for _, ch in ipairs(workspace:GetChildren()) do
 		if ch:IsA("Tool") then
 			considerDrop(ch)
@@ -5786,7 +5798,6 @@ local function refreshVadiItemESP()
 		end
 	end
 
-	-- 2) Yaygin dusen esya klasorleri, Effects ve yerdeki materyaller
 	for _, fname in ipairs({ "Effects", "DroppedItems", "Drops", "DroppedWeapons", "Items", "Tools", "unorganized material spawns", "unorganized_material_spawns" }) do
 		local f = workspace:FindFirstChild(fname)
 		if f then
@@ -5802,23 +5813,39 @@ local function refreshVadiItemESP()
 		end
 	end
 
-	-- 3) vKnownPrompts uzerinden yerden alinabilir tum ProximityPrompt esyalarini yakala (0 lag)
-	if not vPromptScanned then vEnsurePromptScan(false) end
+	-- 3) vKnownPrompts uzerinden yerden alinabilir tum silah / esya ProximityPrompt'larini yakala (0 lag)
 	for pr in pairs(vKnownPrompts) do
 		if pr and pr.Parent and pr.Enabled then
-			local act = string.lower((pr.ActionText or "") .. " " .. (pr.ObjectText or ""))
-			if string.find(act, "pick", 1, true)
-				or string.find(act, "take", 1, true)
-				or string.find(act, "grab", 1, true)
-				or string.find(act, "steal", 1, true)
-				or string.find(act, "collect", 1, true)
-				or string.find(act, " al", 1, true)
-				or act == "al"
-			then
-				local targetObj = pr:FindFirstAncestorOfClass("Tool") or pr:FindFirstAncestorOfClass("Model") or pr.Parent
-				if targetObj and targetObj ~= workspace then
-					local full = string.lower(targetObj:GetFullName())
-					if not (string.find(full, "map_bins", 1, true) or string.find(full, "map bins", 1, true) or string.find(full, "doors", 1, true) or string.find(full, "cells", 1, true) or string.find(full, "vent", 1, true) or string.find(full, "armory", 1, true) or string.find(full, "spawncameras", 1, true)) then
+			local targetObj = pr:FindFirstAncestorOfClass("Tool") or pr:FindFirstAncestorOfClass("Model") or pr.Parent
+			if targetObj and targetObj ~= workspace then
+				local full = string.lower(targetObj:GetFullName())
+				local excluded = string.find(full, "map_bins", 1, true)
+					or string.find(full, "map bins", 1, true)
+					or string.find(full, "doors", 1, true)
+					or string.find(full, "cells", 1, true)
+					or string.find(full, "vent", 1, true)
+					or string.find(full, "armory", 1, true)
+					or string.find(full, "spawncameras", 1, true)
+					or string.find(full, "solitary", 1, true)
+					or string.find(full, "jobboards", 1, true)
+					or string.find(full, "jobareas", 1, true)
+					or string.find(full, "gatecontrol", 1, true)
+					or string.find(full, "stafflift", 1, true)
+				if not excluded then
+					local act = string.lower((pr.ActionText or "") .. " " .. (pr.ObjectText or "") .. " " .. (targetObj.Name or ""))
+					local isDropLike = targetObj:IsA("Tool")
+						or vIsWeaponObject(targetObj)
+						or targetObj:FindFirstChild("Handle") ~= nil
+						or string.find(act, "pick", 1, true) ~= nil
+						or string.find(act, "take", 1, true) ~= nil
+						or string.find(act, "grab", 1, true) ~= nil
+						or string.find(act, "equip", 1, true) ~= nil
+						or string.find(act, "steal", 1, true) ~= nil
+						or string.find(act, "collect", 1, true) ~= nil
+						or string.find(act, "keycard", 1, true) ~= nil
+						or string.find(act, " al", 1, true) ~= nil
+						or act == "al"
+					if isDropLike then
 						considerDrop(targetObj)
 					end
 				end
@@ -5827,17 +5854,16 @@ local function refreshVadiItemESP()
 	end
 end
 
+local function vQueueItemRefresh()
+	if not anyItemESPOn() or vItemRefreshQueued then return end
+	vItemRefreshQueued = true
+	task.delay(0.2, function()
+		vItemRefreshQueued = false
+		if anyItemESPOn() then pcall(refreshVadiItemESP) end
+	end)
+end
+
 VadiHandlers.RefreshItemESP = refreshVadiItemESP
-vConnect(workspace.ChildAdded, function(ch)
-	if anyItemESPOn() and (ch:IsA("Tool") or ch:IsA("Model")) then
-		task.delay(0.1, function() pcall(refreshVadiItemESP) end)
-	end
-end)
-vConnect(workspace.ChildRemoved, function(ch)
-	if anyItemESPOn() and (ch:IsA("Tool") or ch:IsA("Model")) then
-		task.delay(0.1, function() pcall(refreshVadiItemESP) end)
-	end
-end)
 
 -- Hitmarker & Damage Popup
 local vadiHitGui = Instance.new("ScreenGui")
@@ -6245,8 +6271,15 @@ VadiHandlers.ApplyGuardBarrier = vSyncGuardBarrier
 
 -- Prompt onbellegi (workspace:GetDescendants() dongusunu tamamen kaldirir, mobilde 0 kasma)
 local function vTrackPrompt(d)
-	if d and d:IsA("ProximityPrompt") then
+	if not d then return end
+	if d:IsA("Tool") then
+		vWorldTools[d] = true
+		vQueueItemRefresh()
+		return
+	end
+	if d:IsA("ProximityPrompt") then
 		vKnownPrompts[d] = true
+		vQueueItemRefresh()
 		if VadiCfg.Defense and VadiCfg.Defense.InstantPrompt then
 			local orig = d:GetAttribute("_AuraOrigHold")
 			if orig == nil then
@@ -6284,7 +6317,9 @@ vEnsurePromptScan = function(applyNow)
 		local list = workspace:GetDescendants()
 		for i = 1, #list do
 			local d = list[i]
-			if d:IsA("ProximityPrompt") then
+			if d:IsA("Tool") then
+				vWorldTools[d] = true
+			elseif d:IsA("ProximityPrompt") then
 				vKnownPrompts[d] = true
 				if applyNow and VadiCfg.Defense and VadiCfg.Defense.InstantPrompt then
 					vZeroPrompt(d)
@@ -6293,13 +6328,20 @@ vEnsurePromptScan = function(applyNow)
 			-- Mobilde kare donmasini onlemek icin 400 nesnede bir nefes al
 			if i % 400 == 0 then task.wait() end
 		end
+		if anyItemESPOn() then pcall(refreshVadiItemESP) end
 	end)
 end
 
--- StreamingEnabled / yeni olusan tum ProximityPrompt'lari O(1) olarak yakala (PC + Mobil)
+-- StreamingEnabled / yeni olusan tum ProximityPrompt ve dusen Tool'lari O(1) olarak yakala (PC + Mobil)
 vConnect(workspace.DescendantAdded, vTrackPrompt)
 vConnect(workspace.DescendantRemoving, function(d)
-	if vKnownPrompts[d] then vKnownPrompts[d] = nil end
+	if vKnownPrompts[d] then
+		vKnownPrompts[d] = nil
+		vQueueItemRefresh()
+	elseif vWorldTools[d] then
+		vWorldTools[d] = nil
+		vQueueItemRefresh()
+	end
 end)
 
 vConnect(vPromptSvc.PromptShown, function(pr)
@@ -6401,6 +6443,168 @@ local function vFindHandcuffsTool(container)
 	end
 	return nil
 end
+
+-- Hizli No Recoil yardimcisi (orijinal degerleri saklar, kapatilinca eksiksiz geri yukler)
+local vRecoilSavedVals = {}
+local vRecoilSavedAttrs = {}
+local vOrigAutoReset, vOrigMobileRecoil = nil, nil
+
+local function vSaveAndZeroVal(inst, zeroVal)
+	if vRecoilSavedVals[inst] == nil then
+		vRecoilSavedVals[inst] = inst.Value
+	end
+	if inst.Value ~= zeroVal then
+		pcall(function() inst.Value = zeroVal end)
+	end
+end
+
+local function vSaveAndZeroAttr(inst, attr, zeroVal)
+	local tbl = vRecoilSavedAttrs[inst]
+	if not tbl then
+		tbl = {}
+		vRecoilSavedAttrs[inst] = tbl
+	end
+	if tbl[attr] == nil then
+		tbl[attr] = inst:GetAttribute(attr)
+	end
+	if inst:GetAttribute(attr) ~= zeroVal then
+		pcall(function() inst:SetAttribute(attr, zeroVal) end)
+	end
+end
+
+local function vRestoreAllRecoil()
+	for inst, orig in pairs(vRecoilSavedVals) do
+		if inst and inst.Parent then
+			pcall(function() inst.Value = orig end)
+		end
+	end
+	vRecoilSavedVals = {}
+	for inst, attrs in pairs(vRecoilSavedAttrs) do
+		if inst and inst.Parent then
+			for attr, orig in pairs(attrs) do
+				pcall(function() inst:SetAttribute(attr, orig) end)
+			end
+		end
+	end
+	vRecoilSavedAttrs = {}
+	pcall(function()
+		local rem = vRepStorage:FindFirstChild("Remotes")
+		local mh = rem and rem:FindFirstChild("MenuHelper")
+		local ss = mh and mh:FindFirstChild("SetSetting")
+		if type(_G) == "table" and type(_G.UCS) == "table" and _G.UCS.Categories and _G.UCS.Categories.Weapon then
+			if vOrigAutoReset ~= nil then
+				local arr = _G.UCS.Categories.Weapon["Automatic Recoil Reset"]
+				if arr and arr.Enabled then arr.Enabled.Value = vOrigAutoReset end
+			end
+			if AIM_MOBILE and vOrigMobileRecoil ~= nil then
+				local mr = _G.UCS.Categories.Weapon["Mobile Recoil"]
+				if mr and mr.Enabled then mr.Enabled.Value = vOrigMobileRecoil end
+			end
+		end
+		if ss and ss:IsA("BindableEvent") then
+			if vOrigAutoReset ~= nil then ss:Fire("Categories/Weapon/Automatic Recoil Reset", vOrigAutoReset) end
+			if AIM_MOBILE and vOrigMobileRecoil ~= nil then ss:Fire("Categories/Weapon/Mobile Recoil", vOrigMobileRecoil) end
+		end
+	end)
+	vOrigAutoReset = nil
+	vOrigMobileRecoil = nil
+end
+
+local function vZeroToolRecoil(tool)
+	if not tool or not tool:IsA("Tool") then return end
+	local recFolder = tool:FindFirstChild("Recoil")
+	if recFolder then
+		for _, d in ipairs(recFolder:GetDescendants()) do
+			if d.Name ~= "LockOnEmpty" then
+				if d:IsA("NumberValue") or d:IsA("IntValue") then
+					vSaveAndZeroVal(d, 0)
+				elseif d:IsA("Vector3Value") then
+					vSaveAndZeroVal(d, Vector3.zero)
+				elseif d:IsA("CFrameValue") then
+					vSaveAndZeroVal(d, CFrame.new())
+				end
+			end
+		end
+		for attr, val in pairs(recFolder:GetAttributes()) do
+			if type(val) == "number" then
+				vSaveAndZeroAttr(recFolder, attr, 0)
+			elseif typeof(val) == "Vector3" then
+				vSaveAndZeroAttr(recFolder, attr, Vector3.zero)
+			end
+		end
+	end
+	local cfg = tool:FindFirstChild("Configuration")
+	if cfg then
+		local targets = { cfg, cfg:FindFirstChild("bullet"), cfg:FindFirstChild("model") }
+		for _, obj in ipairs(targets) do
+			if obj then
+				if obj:GetAttribute("inaccuracy") ~= nil then
+					vSaveAndZeroAttr(obj, "inaccuracy", 0)
+				end
+				if obj:GetAttribute("added_inaccuracy") ~= nil and obj:GetAttribute("added_inaccuracy") ~= 0 then
+					pcall(function() obj:SetAttribute("added_inaccuracy", 0) end)
+				end
+				for attr, val in pairs(obj:GetAttributes()) do
+					local la = string.lower(attr)
+					if type(val) == "number" and (
+						string.find(la, "recoil", 1, true)
+						or string.find(la, "kick", 1, true)
+						or string.find(la, "spread", 1, true)
+						or string.find(la, "bloom", 1, true)
+						or string.find(la, "sway", 1, true)
+						or string.find(la, "climb", 1, true)
+						or string.find(la, "shake", 1, true)
+						or string.find(la, "blowback", 1, true)
+					) then
+						vSaveAndZeroAttr(obj, attr, 0)
+					end
+				end
+			end
+		end
+	end
+end
+
+VadiHandlers.SetNoRecoil = function(on)
+	VadiCfg.Visual.NoRecoil = on
+	if not on then
+		VadiState.recoilSettingsApplied = false
+		vRestoreAllRecoil()
+	end
+end
+
+local function vApplyNoRecoilFast(sv, myChar)
+	pcall(function()
+		if sv then
+			local sp = sv:FindFirstChild("Springs")
+			if sp then
+				for _, v in ipairs(sp:GetChildren()) do
+					if v:IsA("CFrameValue") and v.Value ~= CFrame.new() then
+						v.Value = CFrame.new()
+					end
+				end
+			end
+			local cf = sv:FindFirstChild("Camera")
+			local bob = cf and cf:FindFirstChild("CameraBob")
+			if bob and bob:IsA("CFrameValue") and bob.Value ~= CFrame.new() then bob.Value = CFrame.new() end
+			local cr = sv:FindFirstChild("ClientRegistry")
+			local sh = cr and cr:FindFirstChild("Shaking")
+			local fac = sh and sh:FindFirstChild("Factors")
+			if fac and #fac:GetChildren() > 0 then
+				for _, f in ipairs(fac:GetChildren()) do pcall(function() f:Destroy() end) end
+			end
+		end
+		local cm1 = Lighting:FindFirstChild("CameraMod1")
+		if cm1 and cm1:IsA("CFrameValue") and cm1.Value ~= CFrame.new() then cm1.Value = CFrame.new() end
+		local tool = myChar and myChar:FindFirstChildOfClass("Tool")
+		if tool then vZeroToolRecoil(tool) end
+	end)
+end
+
+vConnect(RunService.Heartbeat, function()
+	if VadiCfg.Visual.NoRecoil then
+		vApplyNoRecoilFast(vGetSV(lp), lp.Character)
+	end
+end)
 
 vConnect(RunService.RenderStepped, function(dt)
 	if dt and dt > 0 then VadiState.fps = VadiState.fps * 0.9 + (1 / dt) * 0.1 end
@@ -6775,103 +6979,43 @@ vConnect(RunService.RenderStepped, function(dt)
 		if cm1 then pcall(function() cm1.Value = CFrame.new() end) end
 	end
 	if VadiCfg.Visual.NoRecoil and sv then
-		pcall(function()
-			local sp = sv:FindFirstChild("Springs")
-			if sp then
-				for _, v in ipairs(sp:GetChildren()) do
-					if v:IsA("CFrameValue") then
-						v.Value = CFrame.new()
+		vApplyNoRecoilFast(sv, myChar)
+		if not VadiState.recoilSettingsApplied then
+			VadiState.recoilSettingsApplied = true
+			pcall(function()
+				if type(_G) == "table" and type(_G.UCS) == "table" and _G.UCS.Categories and _G.UCS.Categories.Weapon then
+					local arr = _G.UCS.Categories.Weapon["Automatic Recoil Reset"]
+					if arr and arr.Enabled then
+						if vOrigAutoReset == nil then vOrigAutoReset = arr.Enabled.Value end
+						arr.Enabled.Value = true
 					end
-				end
-			end
-			local cf = sv:FindFirstChild("Camera")
-			local bob = cf and cf:FindFirstChild("CameraBob")
-			if bob and bob:IsA("CFrameValue") then bob.Value = CFrame.new() end
-			local cm1 = Lighting:FindFirstChild("CameraMod1")
-			if cm1 and cm1:IsA("CFrameValue") then cm1.Value = CFrame.new() end
-			local cr = sv:FindFirstChild("ClientRegistry")
-			local sh = cr and cr:FindFirstChild("Shaking")
-			local fac = sh and sh:FindFirstChild("Factors")
-			if fac then
-				for _, f in ipairs(fac:GetChildren()) do pcall(function() f:Destroy() end) end
-			end
-			-- Mobilde oyunun kendi Mobile Recoil ayarini kapat (GSI-modulescript-.lua:297)
-			if AIM_MOBILE and not VadiState.mobileRecoilOff then
-				VadiState.mobileRecoilOff = true
-				pcall(function()
-					if type(_G) == "table" and type(_G.UCS) == "table" and _G.UCS.Categories and _G.UCS.Categories.Weapon then
+					if AIM_MOBILE then
 						local mr = _G.UCS.Categories.Weapon["Mobile Recoil"]
-						if mr and mr.Enabled then mr.Enabled.Value = false end
-					end
-					local rem = vRepStorage:FindFirstChild("Remotes")
-					local mh = rem and rem:FindFirstChild("MenuHelper")
-					local ss = mh and mh:FindFirstChild("SetSetting")
-					if ss and ss:IsA("BindableEvent") then
-						ss:Fire("Categories/Weapon/Mobile Recoil", false)
-					end
-				end)
-			end
-			-- Eldeki silahin Recoil klasoru (FireFX-localscript-.lua -> tool.Recoil) + Configuration (+ bullet / model) sifirlama
-			local tool = myChar and myChar:FindFirstChildOfClass("Tool")
-			if tool then
-				local recFolder = tool:FindFirstChild("Recoil")
-				if recFolder then
-					for _, d in ipairs(recFolder:GetDescendants()) do
-						if d.Name ~= "LockOnEmpty" then
-							if (d:IsA("NumberValue") or d:IsA("IntValue")) and d.Value ~= 0 then
-								pcall(function() d.Value = 0 end)
-							elseif d:IsA("Vector3Value") and d.Value ~= Vector3.zero then
-								pcall(function() d.Value = Vector3.zero end)
-							elseif d:IsA("CFrameValue") and d.Value ~= CFrame.new() then
-								pcall(function() d.Value = CFrame.new() end)
-							end
-						end
-					end
-					for attr, val in pairs(recFolder:GetAttributes()) do
-						if type(val) == "number" and val ~= 0 then
-							pcall(function() recFolder:SetAttribute(attr, 0) end)
-						elseif typeof(val) == "Vector3" and val ~= Vector3.zero then
-							pcall(function() recFolder:SetAttribute(attr, Vector3.zero) end)
+						if mr and mr.Enabled then
+							if vOrigMobileRecoil == nil then vOrigMobileRecoil = mr.Enabled.Value end
+							mr.Enabled.Value = false
 						end
 					end
 				end
-				local cfg = tool:FindFirstChild("Configuration")
-				if cfg then
-					local targets = { cfg, cfg:FindFirstChild("bullet"), cfg:FindFirstChild("model") }
-					for _, obj in ipairs(targets) do
-						if obj then
-							if obj:GetAttribute("inaccuracy") ~= nil and obj:GetAttribute("inaccuracy") ~= 0 then
-								pcall(function() obj:SetAttribute("inaccuracy", 0) end)
-							end
-							if obj:GetAttribute("added_inaccuracy") ~= nil and obj:GetAttribute("added_inaccuracy") ~= 0 then
-								pcall(function() obj:SetAttribute("added_inaccuracy", 0) end)
-							end
-							if VadiState.lastRecoilTool ~= tool then
-								for attr, val in pairs(obj:GetAttributes()) do
-									local la = string.lower(attr)
-									if type(val) == "number" and val ~= 0 and (
-										string.find(la, "recoil", 1, true)
-										or string.find(la, "kick", 1, true)
-										or string.find(la, "spread", 1, true)
-										or string.find(la, "bloom", 1, true)
-										or string.find(la, "sway", 1, true)
-										or string.find(la, "climb", 1, true)
-										or string.find(la, "shake", 1, true)
-										or string.find(la, "blowback", 1, true)
-									) then
-										pcall(function() obj:SetAttribute(attr, 0) end)
-									end
-								end
-							end
-						end
-					end
-					VadiState.lastRecoilTool = tool
+				local rem = vRepStorage:FindFirstChild("Remotes")
+				local mh = rem and rem:FindFirstChild("MenuHelper")
+				local ss = mh and mh:FindFirstChild("SetSetting")
+				if ss and ss:IsA("BindableEvent") then
+					ss:Fire("Categories/Weapon/Automatic Recoil Reset", true)
+					if AIM_MOBILE then ss:Fire("Categories/Weapon/Mobile Recoil", false) end
 				end
-			end
-		end)
-	else
-		VadiState.lastRecoilTool = nil
-		VadiState.mobileRecoilOff = false
+				-- Cantadaki tum silahlari da onceden sifirla ki ilk mermide bile sekme/sarsinti olmasin
+				local bp = lp:FindFirstChild("Backpack")
+				if bp then
+					for _, t in ipairs(bp:GetChildren()) do
+						if t:IsA("Tool") then vZeroToolRecoil(t) end
+					end
+				end
+			end)
+		end
+	elseif VadiState.recoilSettingsApplied then
+		VadiState.recoilSettingsApplied = false
+		vRestoreAllRecoil()
 	end
 	if VadiCfg.Visual.NoVignette then
 		local pg = lp:FindFirstChild("PlayerGui")
@@ -7460,7 +7604,7 @@ do
 	end
 
 	local aWep = AimTab:AddSection("Weapon Mods")
-	aWep:AddToggle("No Recoil", false, function(on) VadiCfg.Visual.NoRecoil = on end)
+	aWep:AddToggle("No Recoil", false, function(on) vadiCall("SetNoRecoil", on) end)
 	aWep:AddToggle("No Camera Shake", false, function(on) VadiCfg.Visual.NoShake = on end)
 end
 
@@ -7525,8 +7669,6 @@ do
 		VadiCfg.Visual.FOVEnabled = on
 		if on and FovLock.Value then pcall(function() workspace.CurrentCamera.FieldOfView = FovLock.Value end) end
 	end)
-	v1:AddToggle("No Camera Shake", false, function(on) VadiCfg.Visual.NoShake = on end)
-	v1:AddToggle("Reduce Weapon Recoil", false, function(on) VadiCfg.Visual.NoRecoil = on end)
 	v1:AddToggle("No Vignette", false, function(on) VadiCfg.Visual.NoVignette = on end)
 	v1:AddToggle("No Aim DOF", false, function(on) VadiCfg.Visual.NoAimDOF = on end)
 	v1:AddToggle("No Kinetic Effects", false, function(on) VadiCfg.Visual.NoKinetic = on end)
