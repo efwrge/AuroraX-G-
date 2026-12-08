@@ -5697,6 +5697,11 @@ end
 
 local function vIsWeaponObject(obj)
 	if not obj then return false end
+	local n = string.lower(obj.Name or "")
+	-- Biber gazi, kart, kelepce, sargi bezi, fener, eldiven gibi ekipmanlar Weapon degil Item sayilir
+	for _, itemKw in ipairs({ "spray", "keycard", "card", "cuff", "gauze", "bandage", "flash", "glove", "note", "med", "radio" }) do
+		if string.find(n, itemKw, 1, true) then return false end
+	end
 	if obj:FindFirstChild("Actor") or obj:FindFirstChild("gununi", true) or obj:FindFirstChild("MuzzlePoint", true) then
 		return true
 	end
@@ -5704,8 +5709,7 @@ local function vIsWeaponObject(obj)
 	if cfg and (cfg:GetAttribute("rpm") ~= nil or cfg:GetAttribute("maxammo") ~= nil or cfg:GetAttribute("melee") == true) then
 		return true
 	end
-	local n = string.lower(obj.Name or "")
-	for _, kw in ipairs({ "m4", "ak", "glock", "mp5", "shotgun", "sniper", "taser", "x26", "baton", "pistol", "rifle", "gun", "knife", "shiv", "shank", "spray", "grenade", "m84", "m67", "remington", "mossberg", "ump", "scar", "deagle", "revolver", "smg", "carbine", "mac", "tec", "uzi", "beretta", "benelli" }) do
+	for _, kw in ipairs({ "m4", "ak", "glock", "mp5", "shotgun", "sniper", "taser", "x26", "baton", "pistol", "rifle", "gun", "knife", "shiv", "shank", "grenade", "m84", "m67", "remington", "mossberg", "ump", "scar", "deagle", "revolver", "smg", "carbine", "mac", "tec", "uzi", "beretta", "benelli" }) do
 		if string.find(n, kw, 1, true) then return true end
 	end
 	return false
@@ -5831,13 +5835,14 @@ local function refreshVadiItemESP()
 		end
 	end
 
-	-- 3) vKnownPrompts uzerinden yerden alinabilir tum silah / esya ProximityPrompt'larini yakala (0 lag)
+	-- 3) vKnownPrompts uzerinden sabit harita nesneleri disindaki TUM yerden alinabilir silah/esyalari yakala (0 lag)
 	for pr in pairs(vKnownPrompts) do
 		if pr and pr.Parent and pr.Enabled then
 			local targetObj = pr:FindFirstAncestorOfClass("Tool") or pr:FindFirstAncestorOfClass("Model") or pr.Parent
-			if targetObj and targetObj ~= workspace then
+			if targetObj and targetObj ~= workspace and not vIsHeldByAnyone(targetObj) then
 				local full = string.lower(targetObj:GetFullName())
-				local excluded = string.find(full, "map_bins", 1, true)
+				local excluded = string.find(full, "workspace.map.", 1, true)
+					or string.find(full, "map_bins", 1, true)
 					or string.find(full, "map bins", 1, true)
 					or string.find(full, "doors", 1, true)
 					or string.find(full, "cells", 1, true)
@@ -5849,23 +5854,17 @@ local function refreshVadiItemESP()
 					or string.find(full, "jobareas", 1, true)
 					or string.find(full, "gatecontrol", 1, true)
 					or string.find(full, "stafflift", 1, true)
+					or string.find(full, "unorganized_2", 1, true)
+					or string.find(full, "unorganized 2", 1, true)
+					or string.find(full, "office", 1, true)
+					or string.find(full, "secondfloor", 1, true)
+					or string.find(full, "statepolice", 1, true)
+					or string.find(full, "leaderboards", 1, true)
+					or string.find(full, "groupsignup", 1, true)
+					or string.find(full, "soccersystem", 1, true)
+					or string.find(full, "basketball", 1, true)
 				if not excluded then
-					local act = string.lower((pr.ActionText or "") .. " " .. (pr.ObjectText or "") .. " " .. (targetObj.Name or ""))
-					local isDropLike = targetObj:IsA("Tool")
-						or vIsWeaponObject(targetObj)
-						or targetObj:FindFirstChild("Handle") ~= nil
-						or string.find(act, "pick", 1, true) ~= nil
-						or string.find(act, "take", 1, true) ~= nil
-						or string.find(act, "grab", 1, true) ~= nil
-						or string.find(act, "equip", 1, true) ~= nil
-						or string.find(act, "steal", 1, true) ~= nil
-						or string.find(act, "collect", 1, true) ~= nil
-						or string.find(act, "keycard", 1, true) ~= nil
-						or string.find(act, " al", 1, true) ~= nil
-						or act == "al"
-					if isDropLike then
-						considerDrop(targetObj)
-					end
+					considerDrop(targetObj)
 				end
 			end
 		end
